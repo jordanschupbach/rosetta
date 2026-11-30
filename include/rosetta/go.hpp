@@ -21,6 +21,10 @@ struct GoFullOptions {
     std::string package;         // Go package name (default: the module name)
     std::string module_path;     // go.mod module path (default: the package name)
     std::string library;         // shared library base name cgo links (-lNAME; default: the module name)
+    // With a pkg-config package name, cgo compiles the C ABI sources itself instead of linking
+    // -lLIBRARY: the caller places the parts (and the headers they include) in internal/rosetta,
+    // and the preamble asks for C++23, -I${SRCDIR} and `#cgo pkg-config: NAME` (`go get`-able).
+    std::string pkg_config;
 };
 struct GeneratedGoFullSource {
     std::string source;          // C++ source of the shared library

@@ -4,7 +4,7 @@
 // generated main package; go_full_runtime and go_full_exports are the files of its internal
 // package internal/rosetta, which speaks the value encoding of lisp_full_runtime.hpp (the C++
 // library every full C ABI backend shares) through cgo. @C@ is the prefix of the native entry
-// points, @LIB@ the shared library cgo links, @MODULE@ the Go module path.
+// points, @LIB@ the shared library cgo links, @MODULE@ the Go module path, @CGO@ the #cgo directives.
 // (The Go text is gofmt-formatted; keep it so.)
 #include <string>
 
@@ -148,7 +148,7 @@ inline constexpr const char* go_full_runtime_parts[] = {R"go(// Package rosetta 
 package rosetta
 
 /*
-#cgo LDFLAGS: -l@LIB@
+@CGO@
 #include <stddef.h>
 #include <stdlib.h>
 

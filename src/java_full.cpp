@@ -1364,6 +1364,7 @@ GeneratedJavaFullSource Generator::run() {
         runtime = replace_all(runtime, "@LIB@", library);
         runtime = replace_all(runtime, "@ENV@", environment);
         runtime = replace_all(runtime, "@PROP@", property);
+        runtime = replace_all(runtime, "@PDIR@", replace_all(package_, ".", "/"));
         runtime = replace_all(runtime, "@REF@", helper_names_.at("Ref"));
         runtime = replace_all(runtime, "@COMPLEX@", helper_names_.at("Complex"));
         return runtime;
@@ -1549,7 +1550,9 @@ GeneratedJavaFullSource Generator::run() {
          << " * methods of {@link " << package_ << "." << functions_class_ << "}. C++ exceptions become standard Java exceptions that\n"
          << " * implement {@link " << package_ << ".NativeError}.\n *\n"
          << " * <p>The JNI library is the file named by the system property {@code " << property << "} or the environment\n"
-         << " * variable {@code " << environment << "}; otherwise {@code System.loadLibrary(\"" << library << "\")} loads\n"
+         << " * variable {@code " << environment << "}; otherwise the jar resource {@code /" << replace_all(package_, ".", "/")
+         << "/native/<os>-<arch>/lib" << library << ".so}\n"
+         << " * (a Maven/Gradle package carrying it), else {@code System.loadLibrary(\"" << library << "\")} loads\n"
          << " * {@code lib" << library << ".so} ({@code .dylib}, {@code " << library << ".dll}) from {@code java.library.path}.\n */\n"
          << "package " << package_ << ";\n";
     result.package_info = info.str();

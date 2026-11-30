@@ -74,6 +74,8 @@ Generate native language bindings from a C++ header.
   --go-package NAME     Go package name (--go-api full; default: MODULE)
   --go-module-path PATH go.mod module path (--go-api full; default: the package name)
   --go-library NAME     Shared library cgo links as -lNAME (--go-api full; default: MODULE)
+  --go-pkg-config NAME  cgo compiles the C ABI sources placed in internal/rosetta and finds the C++
+                        library through pkg-config NAME, instead of linking -lLIBRARY (--go-api full)
   --gnu-apl-output PATH GNU APL script (default: MODULE.apl beside OUTPUT)
   --dyalog-output PATH  Dyalog APL namespace script (default: MODULE.apln beside OUTPUT)
   --apl-library-dir DIR Directory the APL scripts load their libraries from (default: .)
@@ -229,7 +231,7 @@ int run_cli(const std::vector<std::string>& arguments, std::ostream& out, std::o
         std::string header, name, output, dump_ir, depfile, policy_path, clang = "clang++";
         std::string database_path, translation_unit, include_as;
         std::size_t python_parts = 1;
-        std::string language = "lua", object_system, r_output, julia_output, java_output, java_package, java_api, java_library, csharp_output, csharp_namespace, fortran_output, lisp_output, guile_output, ocaml_output, ocaml_api, go_output, go_api, go_package, go_module_path, go_library, gnu_apl_output, dyalog_output, apl_library_dir, cobol_output, cobol_string_size, lua_api, lua_meta, lisp_api, lisp_system, lisp_nicknames, lisp_library, julia_api, julia_package, julia_library, julia_project, csharp_api, csharp_library, csharp_project, csharp_functions, fortran_api, fortran_module, ruby_api, ruby_module, ruby_output, ruby_native, guile_api, guile_module, guile_extension, tcl_api, tcl_namespace, tcl_output, tcl_pkgindex, tcl_library, tcl_version, cobol_api, cobol_prefix, cobol_callbacks, cobol_table_size, cobol_result_size, js_types;
+        std::string language = "lua", object_system, r_output, julia_output, java_output, java_package, java_api, java_library, csharp_output, csharp_namespace, fortran_output, lisp_output, guile_output, ocaml_output, ocaml_api, go_output, go_api, go_package, go_module_path, go_library, go_pkg_config, gnu_apl_output, dyalog_output, apl_library_dir, cobol_output, cobol_string_size, lua_api, lua_meta, lisp_api, lisp_system, lisp_nicknames, lisp_library, julia_api, julia_package, julia_library, julia_project, csharp_api, csharp_library, csharp_project, csharp_functions, fortran_api, fortran_module, ruby_api, ruby_module, ruby_output, ruby_native, guile_api, guile_module, guile_extension, tcl_api, tcl_namespace, tcl_output, tcl_pkgindex, tcl_library, tcl_version, cobol_api, cobol_prefix, cobol_callbacks, cobol_table_size, cobol_result_size, js_types;
         std::optional<std::size_t> command_index;
         std::vector<std::string> extra_flags;
         std::vector<std::filesystem::path> scopes;
@@ -344,7 +346,7 @@ int run_cli(const std::vector<std::string>& arguments, std::ostream& out, std::o
             }
             if (arg == "--module" || arg == "--output" || arg == "-o" || arg == "--clang" ||
                 arg == "--dump-ir" || arg == "--depfile" || arg == "--policy" || arg == "--language" || arg == "--compile-commands" ||
-                arg == "--translation-unit" || arg == "--command-index" || arg == "--object-system" || arg == "--r-output" || arg == "--julia-output" || arg == "--java-output" || arg == "--java-package" || arg == "--java-api" || arg == "--java-library" || arg == "--csharp-output" || arg == "--csharp-namespace" || arg == "--fortran-output" || arg == "--lisp-output" || arg == "--guile-output" || arg == "--guile-api" || arg == "--guile-module" || arg == "--guile-extension" || arg == "--ocaml-output" || arg == "--ocaml-api" || arg == "--go-output" || arg == "--go-api" || arg == "--go-package" || arg == "--go-module-path" || arg == "--go-library" || arg == "--gnu-apl-output" || arg == "--dyalog-output" || arg == "--apl-library-dir" || arg == "--cobol-output" || arg == "--cobol-string-size" || arg == "--cobol-api" || arg == "--cobol-prefix" || arg == "--cobol-callbacks" || arg == "--cobol-table-size" || arg == "--cobol-result-size" || arg == "--include-as" || arg == "--python-parts" || arg == "--parts" || arg == "--lua-api" || arg == "--lua-meta" || arg == "--js-types" || arg == "--lisp-api" || arg == "--lisp-system" || arg == "--lisp-nicknames" || arg == "--lisp-library" || arg == "--julia-api" || arg == "--julia-package" || arg == "--julia-library" || arg == "--julia-project" || arg == "--csharp-api" || arg == "--csharp-library" || arg == "--csharp-project" || arg == "--csharp-functions" || arg == "--fortran-api" || arg == "--fortran-module" || arg == "--ruby-api" || arg == "--ruby-module" || arg == "--ruby-output" || arg == "--ruby-native" || arg == "--tcl-api" || arg == "--tcl-namespace" || arg == "--tcl-output" || arg == "--tcl-pkgindex" || arg == "--tcl-library" || arg == "--tcl-version") {
+                arg == "--translation-unit" || arg == "--command-index" || arg == "--object-system" || arg == "--r-output" || arg == "--julia-output" || arg == "--java-output" || arg == "--java-package" || arg == "--java-api" || arg == "--java-library" || arg == "--csharp-output" || arg == "--csharp-namespace" || arg == "--fortran-output" || arg == "--lisp-output" || arg == "--guile-output" || arg == "--guile-api" || arg == "--guile-module" || arg == "--guile-extension" || arg == "--ocaml-output" || arg == "--ocaml-api" || arg == "--go-output" || arg == "--go-api" || arg == "--go-package" || arg == "--go-module-path" || arg == "--go-library" || arg == "--go-pkg-config" || arg == "--gnu-apl-output" || arg == "--dyalog-output" || arg == "--apl-library-dir" || arg == "--cobol-output" || arg == "--cobol-string-size" || arg == "--cobol-api" || arg == "--cobol-prefix" || arg == "--cobol-callbacks" || arg == "--cobol-table-size" || arg == "--cobol-result-size" || arg == "--include-as" || arg == "--python-parts" || arg == "--parts" || arg == "--lua-api" || arg == "--lua-meta" || arg == "--js-types" || arg == "--lisp-api" || arg == "--lisp-system" || arg == "--lisp-nicknames" || arg == "--lisp-library" || arg == "--julia-api" || arg == "--julia-package" || arg == "--julia-library" || arg == "--julia-project" || arg == "--csharp-api" || arg == "--csharp-library" || arg == "--csharp-project" || arg == "--csharp-functions" || arg == "--fortran-api" || arg == "--fortran-module" || arg == "--ruby-api" || arg == "--ruby-module" || arg == "--ruby-output" || arg == "--ruby-native" || arg == "--tcl-api" || arg == "--tcl-namespace" || arg == "--tcl-output" || arg == "--tcl-pkgindex" || arg == "--tcl-library" || arg == "--tcl-version") {
                 if (++i == arguments.size() || arguments[i].empty() || arguments[i].front() == '-')
                     throw BindingError("missing value for " + arg);
                 const auto& value = arguments[i];
@@ -410,6 +412,7 @@ int run_cli(const std::vector<std::string>& arguments, std::ostream& out, std::o
                 else if (arg == "--go-package") go_package = value;
                 else if (arg == "--go-module-path") go_module_path = value;
                 else if (arg == "--go-library") go_library = value;
+                else if (arg == "--go-pkg-config") go_pkg_config = value;
                 else if (arg == "--gnu-apl-output") gnu_apl_output = value;
                 else if (arg == "--dyalog-output") dyalog_output = value;
                 else if (arg == "--apl-library-dir") apl_library_dir = value;
@@ -564,7 +567,7 @@ int run_cli(const std::vector<std::string>& arguments, std::ostream& out, std::o
         if (language != "go" && !go_api.empty()) throw BindingError("--go-api requires --language go");
         if (!go_api.empty() && go_api != "minimal" && go_api != "full") throw BindingError("--go-api must be minimal or full");
         const bool go_full = language == "go" && go_api == "full";
-        if (!go_full && (!go_package.empty() || !go_module_path.empty() || !go_library.empty()))
+        if (!go_full && (!go_package.empty() || !go_module_path.empty() || !go_library.empty() || !go_pkg_config.empty()))
             throw BindingError("--go-package, --go-module-path and --go-library require --go-api full");
         if (language != "python" && language != "javascript" && language != "visual-basic" && language != "rust" && language != "php" && language != "perl" && language != "swift" && language != "pascal" && language != "dart" && language != "ada" && language != "objective-c" && language != "prolog" && language != "haskell" && !lua_full && !lisp_full && !julia_full && !csharp_full && !cobol_full && !fortran_full && !ruby_full && !guile_full && !octave_full && !tcl_full && !java_full && !go_full && !ocaml_full && !apl_full && !(language == "r" && object_system != "s3" && object_system != "s4") && python_parts != 1)
             throw BindingError("--parts requires --language python, javascript, r (R6), lua (--lua-api full), common-lisp (--lisp-api full), julia (--julia-api full), csharp (--csharp-api full), visual-basic, rust, php, perl, swift, pascal, dart, ada, objective-c, prolog, haskell, fortran (--fortran-api full), ruby (--ruby-api full), guile (--guile-api full), octave (--octave-api full), tcl (--tcl-api full), java (--java-api full), go (--go-api full), ocaml (--ocaml-api full), apl (--apl-api full) or cobol (--cobol-api full)");
@@ -884,6 +887,7 @@ int run_cli(const std::vector<std::string>& arguments, std::ostream& out, std::o
             options.package = go_package;
             options.module_path = go_module_path;
             options.library = go_library;
+            options.pkg_config = go_pkg_config;
             const auto go = generate_go_full(module, name, skip, policy, options);
             generated = {go.source, go.diagnostics};
             for (std::size_t i = 0; i < go.parts.size(); ++i) {
