@@ -7,6 +7,9 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
 #include <sstream>
 
 namespace rosetta {
@@ -149,7 +152,9 @@ std::string rox_escape(const std::string& text) {
     bool line_start = true;
     for (const char c : text) {
         // A line opening with > or # would be a markdown block quote or heading.
-        if (line_start && !code && (c == '>' || c == '#')) out += '\\';
+        // (# as an entity: a backslash would reach the Rd file, where \# draws a check NOTE.)
+        if (line_start && !code && c == '#') { out += "&#35;"; line_start = false; continue; }
+        if (line_start && !code && c == '>') out += '\\';
         if (c != ' ') line_start = c == '\n';
         if (c == '`') code = !code;
         if (!code && (c == '\\' || c == '{' || c == '}' || c == '[' || c == ']')) out += '\\';
@@ -360,9 +365,14 @@ private:
     std::string signature(const Overload& overload, const std::string& name) const;
     std::string r_default(const DefaultValue& value, const Type& type) const;
     std::string usage(const Overload& overload, const std::string& name) const;
+    // A free function's R formals ("x", "p = 0.5"), when every overload takes the same named
+    // parameters; otherwise the R function keeps `...`. A default with no R spelling is left off,
+    // the argument staying optional (`optional` collects those names).
+    std::optional<std::vector<std::string>> formals(const Group& group, std::set<std::string>* optional = nullptr) const;
     std::string roxygen_function(const Group& group, const std::string& title) const;
-    std::string roxygen_class(const ClassPlan& plan) const;
-    std::string roxygen_enum(const Enumeration& enumeration) const;
+    // `extra` adds roxygen tags (an @rdname when the help file would clash with another by case).
+    std::string roxygen_class(const ClassPlan& plan, const std::string& extra = {}) const;
+    std::string roxygen_enum(const Enumeration& enumeration, const std::string& extra = {}) const;
     std::string return_policy(const Function& function) const;
     std::string class_r_name(const Record& record) const;
     bool copy_type(const Type& type) const {
@@ -634,8 +644,28 @@ std::string Generator::signature(const Overload& overload, const std::string& na
     return result;
 }
 
+// The shortest decimal spelling that reads back as the same double (0.95, not 0.94999999999999996).
+static std::string shortest_float(const std::string& text) {
+    char* end = nullptr;
+    const double parsed = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0') return text;
+    char buffer[64];
+    if (parsed == static_cast<double>(static_cast<long long>(parsed)) && parsed > -1e15 && parsed < 1e15) {
+        std::snprintf(buffer, sizeof buffer, "%.1f", parsed); // 50.0, not 5e+01
+        return buffer;
+    }
+    for (int precision = 1; precision <= 17; ++precision) {
+        std::snprintf(buffer, sizeof buffer, "%.*g", precision, parsed);
+        if (std::strtod(buffer, nullptr) == parsed) break;
+    }
+    std::string result = buffer;
+    if (result.find_first_of(".eEni") == std::string::npos) result += ".0"; // stays visibly floating point
+    return result;
+}
+
 std::string Generator::r_default(const DefaultValue& value, const Type& type) const {
-    if (value.kind == "int" || value.kind == "float") return value.value;
+    if (value.kind == "int") return value.value;
+    if (value.kind == "float") return shortest_float(value.value);
     if (value.kind == "bool") return value.value == "true" ? "TRUE" : "FALSE";
     if (value.kind == "null") return "NULL";
     if (value.kind == "string") return value.value;
@@ -674,6 +704,36 @@ std::string Generator::usage(const Overload& overload, const std::string& name) 
     return result + ")";
 }
 
+std::optional<std::vector<std::string>> Generator::formals(const Group& group, std::set<std::string>* optional) const {
+    std::optional<std::vector<std::string>> result;
+    std::set<std::string> omitted;
+    for (const auto& overload : group.overloads) {
+        const auto& function = *overload.function;
+        const std::size_t first = overload.receives_self ? 1 : 0;
+        const std::size_t required = function.parameters.size() - function.default_arguments;
+        std::vector<std::string> current;
+        std::set<std::string> names;
+        for (std::size_t i = first; i < function.parameters.size(); ++i) {
+            auto parameter = i < function.parameter_names.size() && !function.parameter_names[i].empty()
+                ? function.parameter_names[i] : "arg" + std::to_string(i - first);
+            if (!names.insert(parameter).second) return std::nullopt;
+            if (!identifier(parameter) || r_safe(parameter) != parameter) parameter = bq(parameter);
+            if (i >= required) {
+                const auto value = i < function.default_values.size() ? function.default_values[i] : DefaultValue{};
+                const auto spelled = r_default(value, function.parameters[i]);
+                // A C++ constant has no R binding; a missing trailing argument takes the C++ default.
+                if (spelled == "<default>" || value.kind == "constant") omitted.insert(parameter);
+                else parameter += " = " + spelled;
+            }
+            current.push_back(parameter);
+        }
+        if (result && *result != current) return std::nullopt;
+        result = std::move(current);
+    }
+    if (optional) *optional = std::move(omitted);
+    return result;
+}
+
 namespace {
 // Parameters and results of a set of overloads, merged by name.
 struct RoxygenParameters {
@@ -691,12 +751,27 @@ std::string Generator::roxygen_function(const Group& group, const std::string& t
         if (!documentation.empty() && seen.insert(plain_documentation(documentation)).second) doc.read(documentation);
     }
     if (doc.title.empty()) doc.title = title;
+    // \usage must match the R function (R CMD check's codoc): the formals when the function has
+    // them, otherwise `name(...)` with each C++ signature listed under the `...` argument.
+    std::set<std::string> optional;
+    const auto named = formals(group, &optional);
     std::string middle = "@usage\n";
+    std::string signatures;
+    if (named) {
+        // Lines past 90 characters draw an R CMD check NOTE (Rd line widths); continue them indented.
+        std::string line = group.name + "(";
+        for (std::size_t i = 0; i < named->size(); ++i) {
+            const auto piece = (*named)[i] + (i + 1 < named->size() ? "," : ")");
+            if (i && line.size() + 1 + piece.size() > 88) { middle += line + "\n"; line = "  " + piece; }
+            else line += (i ? " " : "") + piece;
+        }
+        middle += line + (named->empty() ? ")" : "") + "\n";
+    } else middle += group.name + "(...)\n";
     std::set<std::string> usages;
     RoxygenParameters merged;
     for (const auto& overload : group.overloads) {
         const auto line = usage(overload, group.name);
-        if (usages.insert(line).second) middle += line + "\n";
+        if (usages.insert(line).second) signatures += "* `" + line + "`\n";
         const auto& function = *overload.function;
         const std::size_t first = overload.receives_self ? 1 : 0;
         for (std::size_t i = first; i < function.parameters.size(); ++i) {
@@ -723,9 +798,21 @@ std::string Generator::roxygen_function(const Group& group, const std::string& t
             }
         }
     }
-    for (const auto& entry : merged.entries)
-        middle += "@param " + (identifier(entry.name) ? entry.name : bq(entry.name)) + " " + entry.type +
-            (entry.text.empty() ? "" : ". " + indent_continuation(entry.text, "  ")) + "\n";
+    const auto r_name = [](const std::string& name) { return identifier(name) && r_safe(name) == name ? name : bq(name); };
+    if (named) {
+        for (const auto& entry : merged.entries) {
+            const auto name = r_name(entry.name);
+            middle += "@param " + name + " " + entry.type + (optional.count(name) ? " (optional)" : "") +
+                (entry.text.empty() ? "" : ". " + indent_continuation(entry.text, "  ")) + "\n";
+        }
+    } else if (!merged.entries.empty() || usages.size() > 1) {
+        // Arguments go to the C++ overload matching their number and types, by position.
+        std::string items = "Arguments, by position, for one of the signatures:\n\n" + signatures;
+        if (!merged.entries.empty()) items += "\nThe arguments:\n";
+        for (const auto& entry : merged.entries)
+            items += "\n* `" + entry.name + "`: " + entry.type + (entry.text.empty() ? "" : ". " + entry.text);
+        middle += "@param ... " + indent_continuation(items, "  ") + "\n";
+    }
     if (!merged.returns.empty()) {
         middle += "@return ";
         for (std::size_t i = 0; i < merged.returns.size(); ++i) middle += (i ? "\n\nOr " : "") + merged.returns[i];
@@ -734,7 +821,7 @@ std::string Generator::roxygen_function(const Group& group, const std::string& t
     return doc.render(middle);
 }
 
-std::string Generator::roxygen_class(const ClassPlan& plan) const {
+std::string Generator::roxygen_class(const ClassPlan& plan, const std::string& extra) const {
     RoxygenDoc doc;
     doc.read(plan.record->documentation);
     if (doc.title.empty()) doc.title = "C++ class `" + plan.record->qualified_name() + "`";
@@ -808,17 +895,17 @@ std::string Generator::roxygen_class(const ClassPlan& plan) const {
         for (const auto& base : plan.bases) bases += (bases.empty() ? "" : ", ") + std::string("`") + classes_.at(base).r + "`";
         doc.add_section("Inherits", bases);
     }
-    return doc.render({});
+    return doc.render(extra);
 }
 
-std::string Generator::roxygen_enum(const Enumeration& enumeration) const {
+std::string Generator::roxygen_enum(const Enumeration& enumeration, const std::string& extra) const {
     RoxygenDoc doc;
     doc.read(enumeration.documentation);
     if (doc.title.empty()) doc.title = "C++ enumeration `" + enumeration.qualified_name() + "`";
     std::string values;
     for (const auto& enumerator : enumeration.enumerators)
         values += (values.empty() ? "" : ", ") + std::string("`\"") + renamed(enumeration.qualified_name() + "::" + enumerator, enumerator) + "\"`";
-    return doc.render("@format A list of enumerator names, which arguments of this type accept: " + values + ".\n");
+    return doc.render("@format A list of enumerator names, which arguments of this type accept: " + values + ".\n" + extra);
 }
 
 std::string Generator::return_policy(const Function& function) const {
@@ -1363,7 +1450,13 @@ GeneratedRSource Generator::run() {
             continue;
         }
         rcode << roxygen_function(group, "C++ function `" + group.overloads.front().function->qualified_name() + "`")
-              << bq(group.name) << " <- function(...) " << call(group, bq(std::get<0>(routines_.back())) + ", NULL, list(...)") << "\n";
+              << bq(group.name) << " <- ";
+        if (const auto named = formals(group)) {
+            rcode << "function(";
+            for (std::size_t i = 0; i < named->size(); ++i) rcode << (i ? ", " : "") << (*named)[i];
+            rcode << ") " << call(group, bq(std::get<0>(routines_.back())) + ", NULL, " +
+                (named->empty() ? "list()" : ".rosetta_args(environment())")) << "\n";
+        } else rcode << "function(...) " << call(group, bq(std::get<0>(routines_.back())) + ", NULL, list(...)") << "\n";
         // Every overload takes a native object, so calls without one can go to a same-named R function.
         const bool native_only = std::all_of(group.overloads.begin(), group.overloads.end(), [&](const Overload& o) {
             const auto& ps = o.function->parameters;
@@ -1371,6 +1464,21 @@ GeneratedRSource Generator::run() {
         });
         if (native_only) guardable.push_back(group.name);
     }
+    // R help files are named after their topic; on case-insensitive file systems (and for
+    // R CMD check) a class or enumeration cannot share a file name with a function up to case.
+    std::set<std::string> lowered_functions, function_names;
+    for (const auto& group : functions) {
+        if (!group.module.empty()) continue;
+        function_names.insert(group.name);
+        std::string lower;
+        for (const char c : group.name) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        lowered_functions.insert(lower);
+    }
+    const auto case_clash = [&](const std::string& name) {
+        std::string lower;
+        for (const char c : name) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return lowered_functions.count(lower) && !function_names.count(name) ? "@rdname " + name + "-type\n" : std::string();
+    };
 
     // Policy submodules: a list of functions, called as submodule$name(...).
     for (const auto& [submodule, entries] : submodule_code) {
@@ -1471,7 +1579,7 @@ GeneratedRSource Generator::run() {
         }
         // R class definition.
         const auto inherit = plan.bases.empty() ? std::string(".rosetta_object") : classes_.at(plan.bases.front()).r;
-        rcode << roxygen_class(plan) << bq(plan.r) << " <- R6::R6Class(" << rstring(plan.r) << ", inherit = " << bq(inherit) << ", cloneable = FALSE,\n"
+        rcode << roxygen_class(plan, case_clash(plan.r)) << bq(plan.r) << " <- R6::R6Class(" << rstring(plan.r) << ", inherit = " << bq(inherit) << ", cloneable = FALSE,\n"
               << "  public = list(\n    initialize = function(...) {\n"
               << "      if (...length() == 1L && inherits(..1, \"rosetta_ptr\")) self$.ptr <- ..1\n"
               << "      else " << constructor << "\n      invisible(self)\n    }";
@@ -1554,7 +1662,7 @@ GeneratedRSource Generator::run() {
             entries += "{" + quote(label) + ", " + (big ? "static_cast<long long>(" + value + "ULL)"
                 : value == "-9223372036854775808" ? std::string("(-9223372036854775807LL - 1)") : value + "LL") + "}, ";
         }
-        rcode << roxygen_enum(enumeration) << bq(rname) << " <- list(" << items << ")\n";
+        rcode << roxygen_enum(enumeration, case_clash(rname)) << bq(rname) << " <- list(" << items << ")\n";
         if (nested) rcode << bq(classes_.at(enumeration.owner).r) << "$" << bq(member) << " <- " << bq(rname) << '\n';
         enum_tables << "    rosetta_r::EnumTable<" << qualified << ">::entries = {" << entries << "};\n";
     }
@@ -1680,6 +1788,16 @@ GeneratedRSource Generator::run() {
           << "if (is.null(.rosetta_dll)) stop(\"Load the " << name_ << " shared library with dyn.load() first\")\n"
           << ".rosetta_routines <- getDLLRegisteredRoutines(.rosetta_dll)$.Call\n"
           << "for (.rosetta_name in names(.rosetta_routines)) assign(.rosetta_name, .rosetta_routines[[.rosetta_name]])\n";
+    // A function with named formals passes the arguments it was given: positionally up to the
+    // first one left out, by name after it, so the native dispatch applies the C++ defaults (and
+    // rejects a call that skips a middle argument). The R defaults only document the C++ ones.
+    r << ".rosetta_args <- function(env) {\n"
+      << "  formal <- base::names(base::formals(base::sys.function(base::sys.parent())))\n"
+      << "  given <- base::vapply(formal, function(name) !base::eval(base::call(\"missing\", base::as.name(name)), env), base::logical(1L))\n"
+      << "  args <- base::lapply(formal[given], base::get, envir = env)\n"
+      << "  gap <- base::match(FALSE, given, nomatch = base::length(given) + 1L)\n"
+      << "  base::names(args) <- base::ifelse(base::which(given) < gap, \"\", formal[given])\n"
+      << "  args\n}\n";
     r << ".rosetta_object <- R6::R6Class(\"RosettaObject\", cloneable = FALSE, public = list(\n"
       << "  .ptr = NULL,\n"
       << "  close = function() { .Call(`.rs_release`, self); invisible(NULL) },\n"

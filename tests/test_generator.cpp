@@ -68,7 +68,14 @@ int main(int argc, char** argv) {
             const auto generated = rosetta::generate_r(module, "api", rosetta::RObjectSystem::r6, false, policy);
             require(contains(generated.source, "R_init_api") && contains(generated.source, "R_forceSymbols(dll, TRUE)"), "native registration missing");
             require(contains(generated.interface, "R6::R6Class") && contains(generated.interface, "cloneable = FALSE") &&
-                contains(generated.interface, "active = list(\n    `count`") && contains(generated.interface, "`add` <- function(...)"), "R6 interface missing");
+                contains(generated.interface, "active = list(\n    `count`") && contains(generated.interface, "`add` <- function(arg0, arg1) .Call("), "R6 interface missing");
+            // Named formals where every overload agrees (codoc-clean \\usage); `...` otherwise.
+            const auto formals = rosetta::generate_r(f.parse("double scaled(double x, double level = 0.95); int pick(int); int pick(int, int); "
+                "enum class Orientation { Left, Right }; int orientation(int a); "), "api", rosetta::RObjectSystem::r6, false, {});
+            require(contains(formals.interface, "`scaled` <- function(x, level = 0.95) .Call(") &&
+                contains(formals.interface, ".rosetta_args(environment())") && contains(formals.interface, "#' scaled(x, level = 0.95)\n") &&
+                contains(formals.interface, "`pick` <- function(...) .Call(") && contains(formals.interface, "#' pick(...)\n") &&
+                contains(formals.interface, "@rdname Orientation-type"), "R formals and usage");
             rejects([&] { rosetta::generate_r(module, "api"); }, "class requires an owned class policy");
             const auto unsupported = f.parse("int ok(); int overloaded(int); int overloaded(double); void pointer(int*); ");
             rosetta::BindingPolicy none; none.explicit_class_selection = true;

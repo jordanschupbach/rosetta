@@ -39,11 +39,10 @@ fails(v("echo_string")(NA_character_), "without NA")
 stopifnot(v("alias_identity")(42L) == 42, v("defaulted")(12) == 12, is.null(v("do_nothing")()))
 if (r6) {
   stopifnot(v("defaulted")() == 42)
-  fails(v("echo_int")(1, 2), "incompatible arguments")
 } else {
   fails(v("defaulted")(), "missing") # C++ defaults are not yet R defaults.
-  fails(v("echo_int")(1, 2), "unused argument")
 }
+fails(v("echo_int")(1, 2), "unused argument") # both backends give functions R formals
 fails(v("unknown_error")(), "unknown C++ exception")
 fails(v("allocation_error")(), "bad_alloc")
 if (r6) stopifnot(!is.finite(v("nonfinite_result")())) else fails(v("nonfinite_result")(), "non-finite C++ result")

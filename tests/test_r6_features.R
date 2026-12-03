@@ -51,7 +51,7 @@ check(api$pick(1L) == "int", api$pick(1.5) == "double", api$pick(2) == "double",
 check(api$add(1) == 111, api$add(1, 2) == 103, api$add(1, 2, 3) == 6, api$add(b = 0, a = 1) == 101)
 fails(api$add(1, c = 0), "incompatible arguments")
 fails(api$add(), "incompatible arguments")
-fails(api$add(1, d = 2), "incompatible arguments")
+fails(api$add(1, d = 2), "unused argument") # R matches the formals before dispatch
 
 # Containers.
 words <- api$count_words(c("a", "b", "a"))
@@ -202,7 +202,7 @@ has <- function(line) any(generated == line)
 check(has("#' Adds three integers, Socha & Dorigo style."), has("#' add(a, b = 10, c = 100)"),
       has("#' @param a `integer`. first term"), has("#' @return `integer`: the sum"),
       has("#' * `std::out_of_range`: never, in practice"), has("#' @section Examples (C++):"),
-      has("#' defaults(kind = \"square\", label = \"x\", loud = FALSE, weight = 0.5, mark = \"*\", lambda = -2)"),
+      has("#' defaults(kind = \"square\", label = \"x\", loud = FALSE, weight = 0.5, mark = \"*\","), has("#'   lambda = -2)"),
       has("#' Escapes \\{braces\\}, \\[brackets\\], an @@ sign and"), has("#' \\> 0 at a line start."), has("#' Within \\[`label`, `mark`\\] and (`x`)."),
       has("#' `Circle$new(radius)`"), has("#' * `radius` (`numeric`): distance from the centre; must not be negative"),
       has("#' * `$x` (`numeric`): Horizontal component."), has("#' @rdname Circle"),
